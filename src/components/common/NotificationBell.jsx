@@ -87,7 +87,7 @@ export default function NotificationBell() {
         leaveFrom="opacity-100"
         leaveTo="opacity-0"
       >
-        <Popover.Panel className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-white shadow-pop">
+        <Popover.Panel className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-line bg-white shadow-pop">
           {({ close }) => (
             <>
               <div className="flex items-center justify-between border-b border-line px-4 py-3">

@@ -14,19 +14,23 @@ export default function Modal({ open, onClose, title, description, children, max
           <div className="fixed inset-0 bg-ink-950/40 backdrop-blur-sm" />
         </Transition.Child>
 
-        <div className="fixed inset-0 flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-3 sm:p-4">
           <Transition.Child
             as={Fragment}
             enter="ease-out duration-180" enterFrom="opacity-0 scale-95 translate-y-2" enterTo="opacity-100 scale-100 translate-y-0"
             leave="ease-in duration-120" leaveFrom="opacity-100 scale-100" leaveTo="opacity-0 scale-95"
           >
-            <Dialog.Panel className={`w-full ${maxWidth} rounded-2xl bg-white p-6 shadow-pop`}>
+            {/* max-h + overflow-y-auto keeps the whole panel (header, body and
+                any footer buttons supplied by the caller) inside the viewport
+                and scrollable, instead of overflowing past the screen edge
+                on short viewports or with long form content. */}
+            <Dialog.Panel className={`flex max-h-[85vh] w-full ${maxWidth} flex-col overflow-y-auto rounded-2xl bg-white p-4 shadow-pop sm:p-6`}>
               <div className="mb-4 flex items-start justify-between gap-4">
                 <div>
                   {title && <Dialog.Title className="font-display text-lg font-bold text-ink-950">{title}</Dialog.Title>}
                   {description && <Dialog.Description className="mt-1 text-sm text-ink-500">{description}</Dialog.Description>}
                 </div>
-                <button onClick={onClose} className="rounded-lg p-1.5 text-ink-500 hover:bg-surface-sunk">
+                <button onClick={onClose} className="shrink-0 rounded-lg p-1.5 text-ink-500 hover:bg-surface-sunk">
                   <LuX className="h-4 w-4" />
                 </button>
               </div>

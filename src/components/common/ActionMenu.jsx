@@ -1,59 +1,49 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Menu, Transition } from "@headlessui/react";
 import { LuEllipsisVertical } from "react-icons/lu";
 import clsx from "clsx";
+import useOverlayPosition from "../../hooks/useOverlayPosition";
+
+const PANEL_WIDTH = 192; // w-48
 
 /**
  * items: [{ label, icon: Icon, onClick, tone: 'default'|'danger', hidden?: bool }]
  */
 export default function ActionMenu({ items = [] }) {
   const wrapperRef = useRef(null);
-  const [position, setPosition] = useState(null);
-
   const visibleItems = items.filter((i) => !i.hidden);
-
-  const updatePosition = () => {
-    if (wrapperRef.current) {
-      const rect = wrapperRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const flipUp = spaceBelow < 220;
-      setPosition({
-        top: flipUp ? undefined : rect.bottom + 6,
-        bottom: flipUp ? window.innerHeight - rect.top + 6 : undefined,
-        right: window.innerWidth - rect.right,
-      });
-    }
-  };
-
-  useLayoutEffect(() => {
-    updatePosition();
-  }, []);
-
-  useEffect(() => {
-    const onScrollOrResize = () => updatePosition();
-    window.addEventListener("scroll", onScrollOrResize, true);
-    window.addEventListener("resize", onScrollOrResize);
-    return () => {
-      window.removeEventListener("scroll", onScrollOrResize, true);
-      window.removeEventListener("resize", onScrollOrResize);
-    };
-  }, []);
 
   if (visibleItems.length === 0) return null;
 
-  const menuPortalRoot = typeof document !== "undefined" ? document.body : null;
-
   return (
     <Menu as="div" ref={wrapperRef} className="relative inline-block text-left">
+      {({ open }) => (
+        <MenuBody open={open} wrapperRef={wrapperRef} visibleItems={visibleItems} />
+      )}
+    </Menu>
+  );
+}
+
+// Its own component (not inlined in the render-prop body above) so the
+// useOverlayPosition hook call always runs at the top level of a function
+// component, as the rules of hooks require.
+function MenuBody({ open, wrapperRef, visibleItems }) {
+  const { style } = useOverlayPosition({ open, triggerRef: wrapperRef, align: "right", width: PANEL_WIDTH, maxHeight: 280, gap: 6 });
+  const portalRoot = typeof document !== "undefined" ? document.body : null;
+
+  if (visibleItems.length === 0) return null;
+
+  return (
+    <>
       <Menu.Button
-        onClick={(e) => { e.stopPropagation(); updatePosition(); }}
+        onClick={(e) => e.stopPropagation()}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-surface-sunk hover:text-ink-900"
         aria-label="Open row actions"
       >
         <LuEllipsisVertical className="h-4 w-4" />
       </Menu.Button>
-      {menuPortalRoot && position && createPortal(
+      {portalRoot && style && createPortal(
         <Transition
           as={Fragment}
           enter="transition ease-out duration-120"
@@ -65,13 +55,8 @@ export default function ActionMenu({ items = [] }) {
         >
           <Menu.Items
             onClick={(e) => e.stopPropagation()}
-            style={{
-              position: "fixed",
-              top: position.top,
-              bottom: position.bottom,
-              right: position.right,
-            }}
-            className="z-[9999] w-48 overflow-hidden rounded-xl border border-line bg-white p-1.5 shadow-pop focus:outline-none"
+            style={style}
+            className="z-[9999] overflow-y-auto rounded-xl border border-line bg-white p-1.5 shadow-pop focus:outline-none"
           >
             {visibleItems.map((item, idx) => (
               <Menu.Item key={idx} disabled={item.disabled}>
@@ -94,8 +79,8 @@ export default function ActionMenu({ items = [] }) {
             ))}
           </Menu.Items>
         </Transition>,
-        menuPortalRoot
+        portalRoot
       )}
-    </Menu>
+    </>
   );
 }
