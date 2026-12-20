@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import PageHeader from "../../components/common/PageHeader";
 import Modal from "../../components/common/Modal";
 import EmptyState from "../../components/common/EmptyState";
@@ -31,6 +31,16 @@ export default function InvoicesPage() {
   const [busy, setBusy] = useState(false);
   const rows = data || [];
   const sum = (f) => rows.filter(f).reduce((s, i) => s + Number(i.total_amount), 0);
+
+  // Deep link from ar_invoice_overdue_internal: /app/invoices?invoice=<id>
+  // scrolls to and highlights that invoice once the list has loaded.
+  const [params] = useSearchParams();
+  const invoiceParam = params.get("invoice");
+  const highlightRef = useRef(null);
+  useEffect(() => {
+    if (!invoiceParam || !data || !highlightRef.current) return;
+    highlightRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [invoiceParam, data]);
 
   const act = async (path, body, message) => {
     setBusy(true);
@@ -88,7 +98,7 @@ export default function InvoicesPage() {
             </thead>
             <tbody className="divide-y divide-line">
               {rows.map((i) => (
-                <tr key={i.id}>
+                <tr key={i.id} ref={i.id === invoiceParam ? highlightRef : null} className={i.id === invoiceParam ? "bg-red-50" : ""}>
                   <td className="px-4 py-3">
                     <p className="font-semibold text-ink-900">{i.invoice_number}</p>
                     <p className="text-xs text-ink-500">

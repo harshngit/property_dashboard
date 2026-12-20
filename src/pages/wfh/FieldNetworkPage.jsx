@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { LuPlus } from "react-icons/lu";
 import AiButton, { AiDisclaimer } from "../../components/ai/AiButton";
@@ -108,7 +109,7 @@ function Submissions({ onChanged }) {
     try {
       await call(path, { method: "POST", body });
       toast.push(msg, "success");
-      setOpen(null);
+      closeModal();
       reload();
       onChanged();
     } catch (err) {
@@ -118,6 +119,19 @@ function Submissions({ onChanged }) {
     }
   };
   const rows = data || [];
+  // Deep link from ar_wfh_rep_confirm: /app/field-network?submission=<id>
+  // opens that row's review modal once the queue has loaded.
+  const [params, setParams] = useSearchParams();
+  const submissionParam = params.get("submission");
+  useEffect(() => {
+    if (!submissionParam || open) return;
+    const row = rows.find((r) => r.id === submissionParam);
+    if (row) setOpen(row);
+  }, [submissionParam, rows, open]);
+  const closeModal = () => {
+    setOpen(null);
+    if (submissionParam) setParams({}, { replace: true });
+  };
   const s = open;
   const otpPending = s && s.otpRequired && !s.otpConfirmed;
   return (
@@ -144,7 +158,7 @@ function Submissions({ onChanged }) {
           </table>
         </div>
       )}
-      <Modal open={!!s} onClose={() => setOpen(null)} title={s?.taskTypeLabel} description={s ? `${s.workerName} · ${s.title}` : ""} maxWidth="max-w-3xl">
+      <Modal open={!!s} onClose={closeModal} title={s?.taskTypeLabel} description={s ? `${s.workerName} · ${s.title}` : ""} maxWidth="max-w-3xl">
         {s && (
           <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1 text-sm">
             {s.property && <p className="text-ink-700" data-no-translate>Property: <b>{s.property.title}</b></p>}
