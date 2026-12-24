@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import qrcode from "qrcode-generator";
-import { LuCoins, LuSparkles, LuDownload, LuGift } from "react-icons/lu";
+import { LuCoins, LuSparkles, LuDownload, LuGift, LuCopy, LuLandmark, LuSmartphone, LuQrCode } from "react-icons/lu";
 import PageHeader from "../../components/common/PageHeader";
 import EmptyState from "../../components/common/EmptyState";
 import Modal from "../../components/common/Modal";
@@ -235,16 +235,37 @@ export default function AiCreditsPage() {
         )}
       </div>
 
-      <Modal open={!!transfer} onClose={() => setTransfer(null)} title={transfer ? `Pay for the ${transfer.name} pack` : ""} description="Pay by bank transfer or UPI, then report it here. Your credits are added once A R Buildwel matches the payment.">
+      <Modal open={!!transfer} onClose={() => setTransfer(null)} title={transfer ? `Pay for the ${transfer.name} pack` : ""} description="Pay by bank transfer or UPI, then report it here. Your credits are added once A R Buildwel matches the payment." maxWidth="max-w-lg">
         {transfer && <TransferForm pack={transfer} details={w.paymentDetails} onDone={() => { setTransfer(null); reload(); }} />}
       </Modal>
     </div>
   );
 }
 
+const copyText = (text, toast) =>
+  navigator.clipboard?.writeText(text).then(() => toast.push("Copied.", "success"), () => toast.push("Could not copy - select and copy it by hand.", "error"));
+
+// One labeled value with a copy button - the row style shared by the UPI id
+// and every bank field below.
+function CopyRow({ label, value, mono = true }) {
+  const toast = useToast();
+  return (
+    <div className="flex items-start justify-between gap-2 border-b border-line/60 py-1.5 last:border-0">
+      <span className="shrink-0 pt-0.5 text-xs font-medium text-ink-500">{label}</span>
+      <span className="flex min-w-0 items-start gap-1.5">
+        <span className={`min-w-0 break-words text-right text-sm text-ink-900 ${mono ? "font-mono" : ""}`}>{value}</span>
+        <button type="button" className="mt-0.5 shrink-0 rounded-md p-1 text-ink-400 hover:bg-surface-muted hover:text-ink-700" title={`Copy ${label.toLowerCase()}`} onClick={() => copyText(value, toast)}>
+          <LuCopy className="h-3.5 w-3.5" />
+        </button>
+      </span>
+    </div>
+  );
+}
+
 // Bank / UPI details as the Super Admin set them (AI settings -> Payments and
-// credit rules), with a scan-to-pay QR when an amount is given (e.g. for a
-// specific pack) and a UPI id is on file.
+// credit rules). The QR is the hero when an amount is given (e.g. for a
+// specific pack) and a UPI id is on file - scanning it is the fastest path,
+// the typed-out details are the fallback for someone paying from a desktop.
 export function PaymentDetails({ details, amountInr, note }) {
   const b = details?.bank || {};
   const u = details?.upi || {};
@@ -252,23 +273,32 @@ export function PaymentDetails({ details, amountInr, note }) {
   if (!bank && !u.id) return <p className="mt-1 text-coral-700">Bank and UPI details are not set up yet - ask your A R Buildwel contact before paying.</p>;
   const qr = u.id && amountInr ? upiQrDataUrl({ upiId: u.id, payeeName: u.name, amountInr, note }) : null;
   return (
-    <div className="mt-2 flex flex-wrap items-start gap-4">
-      <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 text-ink-700" data-no-translate>
-        {u.id && <><dt className="text-ink-500">UPI</dt><dd className="font-mono">{u.id}{u.name ? <span className="font-sans text-ink-500"> ({u.name})</span> : null}</dd></>}
-        {bank && <>
-          <dt className="text-ink-500">Account name</dt><dd>{b.accountName}</dd>
-          <dt className="text-ink-500">Account no.</dt><dd className="font-mono">{b.accountNumber}</dd>
-          <dt className="text-ink-500">IFSC</dt><dd className="font-mono">{b.ifsc}</dd>
-          {b.bankName && <><dt className="text-ink-500">Bank</dt><dd>{b.bankName}{b.branch ? `, ${b.branch}` : ""}</dd></>}
-        </>}
-        {details.note && <dd className="col-span-2 text-xs text-ink-500">{details.note}</dd>}
-      </dl>
+    <div className="mt-2 grid gap-4 sm:grid-cols-[auto_1fr]" data-no-translate>
       {qr && (
-        <div className="flex flex-col items-center gap-1">
-          <img src={qr} alt="Scan to pay by UPI" className="h-32 w-32 rounded-lg border border-line" />
-          <span className="text-[11px] text-ink-500">Scan to pay</span>
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-line bg-white p-4 sm:w-44">
+          <img src={qr} alt="Scan to pay by UPI" className="h-32 w-32" />
+          <span className="flex items-center gap-1 text-xs font-semibold text-ink-700"><LuQrCode className="h-3.5 w-3.5" /> Scan with any UPI app</span>
+          {amountInr != null && <span className="font-mono text-xs text-ink-500">{formatINR(amountInr, { compact: false })}</span>}
         </div>
       )}
+      <div className="min-w-0 space-y-3">
+        {u.id && (
+          <div className="rounded-lg border border-line p-3">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-500"><LuSmartphone className="h-3.5 w-3.5" /> UPI</p>
+            <CopyRow label={u.name ? `ID (${u.name})` : "ID"} value={u.id} />
+          </div>
+        )}
+        {bank && (
+          <div className="rounded-lg border border-line p-3">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-500"><LuLandmark className="h-3.5 w-3.5" /> Bank transfer</p>
+            <CopyRow label="Account name" value={b.accountName} mono={false} />
+            <CopyRow label="Account no." value={b.accountNumber} />
+            <CopyRow label="IFSC" value={b.ifsc} />
+            {b.bankName && <CopyRow label="Bank" value={`${b.bankName}${b.branch ? `, ${b.branch}` : ""}`} mono={false} />}
+          </div>
+        )}
+        {details.note && <p className="text-xs text-ink-500">{details.note}</p>}
+      </div>
     </div>
   );
 }
