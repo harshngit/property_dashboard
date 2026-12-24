@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import qrcode from "qrcode-generator";
 import { LuCoins, LuSparkles, LuDownload, LuGift } from "react-icons/lu";
 import PageHeader from "../../components/common/PageHeader";
 import EmptyState from "../../components/common/EmptyState";
@@ -13,9 +14,10 @@ import { formatDate, formatINR } from "../../lib/format";
 import { invalidateAiWallet } from "../../components/ai/AiButton";
 
 // AI credits wallet: 1 credit = Rs 1. Every AI action (Serchi) is paid from
-// the wallet of the person who asks - staff included. Buy a pack online, or
-// pay by bank transfer / UPI and report it for approval. Plus spend limits,
-// GST invoices, referral credits and credits about to expire.
+// the wallet of the person who asks - staff included. Buy a pack with
+// Razorpay or Cashfree, or pay by bank transfer / UPI (with a scan-to-pay QR)
+// and report it for approval. Plus spend limits, GST invoices, referral
+// credits and credits about to expire.
 
 export const loadRazorpay = () =>
   new Promise((resolve, reject) => {
@@ -26,6 +28,28 @@ export const loadRazorpay = () =>
     s.onerror = () => reject(new Error("Could not load the payment window"));
     document.body.appendChild(s);
   });
+
+export const loadCashfree = () =>
+  new Promise((resolve, reject) => {
+    if (window.Cashfree) return resolve(window.Cashfree);
+    const s = document.createElement("script");
+    s.src = "https://sdk.cashfree.com/js/v3/cashfree.js";
+    s.onload = () => resolve(window.Cashfree);
+    s.onerror = () => reject(new Error("Could not load the payment window"));
+    document.body.appendChild(s);
+  });
+
+// A UPI deep link ("upi://pay?...") as a scan-to-pay QR, rendered entirely in
+// the browser from the pinned qrcode-generator package - no external QR
+// service, and no backend round-trip just to draw an image.
+function upiQrDataUrl({ upiId, payeeName, amountInr, note }) {
+  if (!upiId) return null;
+  const params = new URLSearchParams({ pa: upiId, pn: (payeeName || "A R Buildwel").slice(0, 60), am: Number(amountInr).toFixed(2), cu: "INR", tn: (note || "").slice(0, 60) });
+  const qr = qrcode(0, "M");
+  qr.addData(`upi://pay?${params.toString()}`);
+  qr.make();
+  return qr.createDataURL(6, 4);
+}
 
 const KIND = { purchase: "Bought", spend: "Used", refund: "Returned", grant: "Added by A R Buildwel", adjust: "Correction", referral: "Referral reward", expire: "Expired", refund_out: "Refunded to you" };
 const TOPUP_TONE = { pending: "bg-amber-50 text-amber-700", approved: "bg-emerald-50 text-emerald-700", rejected: "bg-slate-100 text-slate-600" };
@@ -39,24 +63,32 @@ export default function AiCreditsPage() {
   const [buying, setBuying] = useState(null);
   const [transfer, setTransfer] = useState(null);
 
-  const buy = async (pack) => {
+  const buy = async (pack, gateway) => {
     setBuying(pack.id);
     try {
-      const order = (await call("/ai-credits/purchases", { method: "POST", body: { packId: pack.id } })).data;
-      await loadRazorpay();
-      await new Promise((resolve, reject) => {
-        new window.Razorpay({
-          key: order.keyId,
-          order_id: order.orderId,
-          amount: order.amount,
-          currency: order.currency,
-          name: "PropertySerch.com",
-          description: `${pack.name} - ${pack.totalCredits} AI credits (${order.receiptNumber})`,
-          handler: (r) =>
-            call(`/ai-credits/purchases/${order.purchaseId}/verify`, { method: "POST", body: { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature } }).then(resolve, reject),
-          modal: { ondismiss: () => reject(new Error("Payment cancelled")) },
-        }).open();
-      });
+      const order = (await call("/ai-credits/purchases", { method: "POST", body: { packId: pack.id, gateway } })).data;
+      if (gateway === "cashfree") {
+        const Cashfree = await loadCashfree();
+        const cashfree = Cashfree({ mode: import.meta.env.VITE_CASHFREE_MODE === "production" ? "production" : "sandbox" });
+        const result = await cashfree.checkout({ paymentSessionId: order.paymentSessionId, redirectTarget: "_modal" });
+        if (result.error) throw new Error(result.error.message || "Payment cancelled");
+        await call(`/ai-credits/purchases/${order.purchaseId}/verify`, { method: "POST", body: { orderId: order.orderId } });
+      } else {
+        await loadRazorpay();
+        await new Promise((resolve, reject) => {
+          new window.Razorpay({
+            key: order.keyId,
+            order_id: order.orderId,
+            amount: order.amount,
+            currency: order.currency,
+            name: "PropertySerch.com",
+            description: `${pack.name} - ${pack.totalCredits} AI credits (${order.receiptNumber})`,
+            handler: (r) =>
+              call(`/ai-credits/purchases/${order.purchaseId}/verify`, { method: "POST", body: { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature } }).then(resolve, reject),
+            modal: { ondismiss: () => reject(new Error("Payment cancelled")) },
+          }).open();
+        });
+      }
       toast.push(`${pack.totalCredits} credits added. Your GST invoice is below.`, "success");
       invalidateAiWallet();
       reload();
@@ -130,8 +162,9 @@ export default function AiCreditsPage() {
               {p.bonusCredits > 0 && <p className="text-xs font-semibold text-emerald-700">includes {p.bonusCredits.toLocaleString("en-IN")} bonus</p>}
               <p className="mt-2 text-xs text-ink-500">{formatINR(p.priceInr, { compact: false })} + {w.gstPercent}% GST = <span className="font-semibold text-ink-800">{formatINR(p.totalInr, { compact: false })}</span></p>
               <div className="mt-4 flex flex-col gap-2">
-                {w.paymentOnline && <button className="btn-primary" disabled={!!buying} onClick={() => buy(p)}>{buying === p.id ? "Opening payment…" : "Pay online"}</button>}
-                <button className="btn-outline" onClick={() => setTransfer(p)}>Pay by bank transfer / UPI</button>
+                {w.gateways?.razorpay && <button className="btn-primary" disabled={!!buying} onClick={() => buy(p, "razorpay")}>{buying === p.id ? "Opening payment…" : "Pay with Razorpay"}</button>}
+                {w.gateways?.cashfree && <button className="btn-primary" disabled={!!buying} onClick={() => buy(p, "cashfree")}>{buying === p.id ? "Opening payment…" : "Pay with Cashfree"}</button>}
+                <button className="btn-outline" onClick={() => setTransfer(p)}>Bank transfer / UPI / QR</button>
               </div>
             </div>
           ))}
@@ -209,23 +242,34 @@ export default function AiCreditsPage() {
   );
 }
 
-// Bank / UPI details as the Super Admin set them (AI settings -> Payments and credit rules).
-export function PaymentDetails({ details }) {
+// Bank / UPI details as the Super Admin set them (AI settings -> Payments and
+// credit rules), with a scan-to-pay QR when an amount is given (e.g. for a
+// specific pack) and a UPI id is on file.
+export function PaymentDetails({ details, amountInr, note }) {
   const b = details?.bank || {};
   const u = details?.upi || {};
   const bank = b.accountName && b.accountNumber && b.ifsc;
   if (!bank && !u.id) return <p className="mt-1 text-coral-700">Bank and UPI details are not set up yet - ask your A R Buildwel contact before paying.</p>;
+  const qr = u.id && amountInr ? upiQrDataUrl({ upiId: u.id, payeeName: u.name, amountInr, note }) : null;
   return (
-    <dl className="mt-2 grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 text-ink-700" data-no-translate>
-      {u.id && <><dt className="text-ink-500">UPI</dt><dd className="font-mono">{u.id}{u.name ? <span className="font-sans text-ink-500"> ({u.name})</span> : null}</dd></>}
-      {bank && <>
-        <dt className="text-ink-500">Account name</dt><dd>{b.accountName}</dd>
-        <dt className="text-ink-500">Account no.</dt><dd className="font-mono">{b.accountNumber}</dd>
-        <dt className="text-ink-500">IFSC</dt><dd className="font-mono">{b.ifsc}</dd>
-        {b.bankName && <><dt className="text-ink-500">Bank</dt><dd>{b.bankName}{b.branch ? `, ${b.branch}` : ""}</dd></>}
-      </>}
-      {details.note && <dd className="col-span-2 text-xs text-ink-500">{details.note}</dd>}
-    </dl>
+    <div className="mt-2 flex flex-wrap items-start gap-4">
+      <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 text-ink-700" data-no-translate>
+        {u.id && <><dt className="text-ink-500">UPI</dt><dd className="font-mono">{u.id}{u.name ? <span className="font-sans text-ink-500"> ({u.name})</span> : null}</dd></>}
+        {bank && <>
+          <dt className="text-ink-500">Account name</dt><dd>{b.accountName}</dd>
+          <dt className="text-ink-500">Account no.</dt><dd className="font-mono">{b.accountNumber}</dd>
+          <dt className="text-ink-500">IFSC</dt><dd className="font-mono">{b.ifsc}</dd>
+          {b.bankName && <><dt className="text-ink-500">Bank</dt><dd>{b.bankName}{b.branch ? `, ${b.branch}` : ""}</dd></>}
+        </>}
+        {details.note && <dd className="col-span-2 text-xs text-ink-500">{details.note}</dd>}
+      </dl>
+      {qr && (
+        <div className="flex flex-col items-center gap-1">
+          <img src={qr} alt="Scan to pay by UPI" className="h-32 w-32 rounded-lg border border-line" />
+          <span className="text-[11px] text-ink-500">Scan to pay</span>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -257,7 +301,7 @@ function TransferForm({ pack, details, onDone }) {
     <div className="space-y-3 text-sm">
       <div className="rounded-lg bg-surface-muted p-3">
         <p className="font-semibold text-ink-900">Amount to pay: {formatINR(pack.totalInr, { compact: false })} <span className="font-normal text-ink-500">(incl. GST)</span></p>
-        <PaymentDetails details={details} />
+        <PaymentDetails details={details} amountInr={pack.totalInr} note={`AI credits - ${pack.name}`} />
       </div>
       <SelectField label="Paid by" value={form.method} onChange={(e) => setForm((f) => ({ ...f, method: e.target.value }))} options={[{ value: "upi", label: "UPI" }, { value: "bank", label: "Bank transfer (NEFT / RTGS / IMPS)" }]} />
       <TextField label="UTR / transaction reference" value={form.reference} onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))} placeholder="e.g. 4211 0987 6543" />
